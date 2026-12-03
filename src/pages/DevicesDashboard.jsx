@@ -1,48 +1,73 @@
-import { useState, useCallback, useRef, memo } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 import { toast } from "sonner";
 import { AnimatePresence } from "framer-motion";
-import { Plus, Wifi, WifiOff, AlertTriangle, ChevronRight, X, CheckCircle2 } from "lucide-react";
+import { Plus, Wifi, AlertTriangle, ChevronRight, X, CheckCircle2, SlidersHorizontal } from "lucide-react";
 
+import ControlDevicesPanel from "@/components/ControlDevicesPanel";
 import { EmptyState, ErrorBanner, Sheet, SkeletonCards } from "@/components/Feedback";
 import { KindPicker } from "@/components/KindPicker";
 import { PullIndicator, usePullToRefresh } from "@/components/PullToRefresh";
-import { createFrontendDevice, deviceIdFromName, timeAgoShort } from "@/lib/telemetry";
+import { createFrontendDevice, deviceIdFromName, sensorApi, timeAgoShort } from "@/lib/telemetry";
 import { useFleet } from "@/lib/useFleet";
 
-const StatusPill = ({ online }) => {
-  const style = online ? { color: "#39B54A", background: "rgba(57,181,74,0.12)" } : { color: "#E36361", background: "rgba(227,99,97,0.12)" };
-  return <span className="pill" style={style}>{online ? "Online" : "Offline"}</span>;
-};
-
 const TabButton = ({ active, onClick, children, testid }) => (
-  <button onClick={onClick} role="tab" aria-selected={active} className="pb-3 min-h-[44px] text-sm font-medium transition-colors relative" style={{ color: active ? "#fff" : "rgba(255,255,255,0.6)" }} data-testid={testid}><span className="flex items-center gap-2">{children}</span>{active && <div className="absolute -bottom-px left-0 right-0 h-[2px] bg-[#39B54A] rounded-full" />}</button>
+  <button onClick={onClick} role="tab" aria-selected={active} className="flex-1 pb-3 min-h-[44px] text-sm font-medium transition-colors relative justify-center" style={{ color: active ? "#fff" : "rgba(255,255,255,0.6)" }} data-testid={testid}><span className="flex items-center gap-2 justify-center">{children}</span>{active && <div className="absolute -bottom-px left-0 right-0 h-[2px] bg-[#39B54A] rounded-full" />}</button>
 );
 
-const countBadgeStyle = ({ tone, active, n }) => {
-  if (tone === "alarm" && n > 0) return { background: "rgba(227,99,97,0.15)", color: "#E36361" };
-  if (active) return { background: "rgba(57,181,74,0.15)", color: "#39B54A" };
-  return { background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.7)" };
-};
+function MonitorDevicesPanel({ onOpenDevice, pollResumeKey }) {
+  const [devices, setDevices] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState(null);
 
-const CountBadge = ({ n, active, tone }) => <span className="text-xs font-semibold rounded-full px-1.5 py-0.5" style={countBadgeStyle({ tone, active, n })}>{n}</span>;
+  const reload = useCallback(async () => {
+    try {
+      setDevices(await sensorApi.listMonitorDevices());
+      setError(null);
+    } catch (requestError) {
+      console.error("Failed to load monitor devices:", requestError);
+      setError(requestError.message || "Failed to load monitor devices.");
+    } finally {
+      setLoaded(true);
+    }
+  }, []);
 
-const DeviceListItem = memo(function DeviceListItem({ device, onOpen }) {
-  const Icon = device.online ? Wifi : WifiOff;
-  const iconColor = device.online ? "#39B54A" : "#E36361";
+  useEffect(() => {
+    reload();
+  }, [reload, pollResumeKey]);
+
+  if (!loaded && !devices.length) return <SkeletonCards />;
   return (
-    <button onClick={() => onOpen(device.id)} className="w-full text-left surface surface-hover p-4 flex items-center gap-4 transition-colors" data-testid={`dashboard-device-${device.id}`}>
-      <div className="h-10 w-10 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: `${iconColor}24` }}>
-        <Icon className="h-4 w-4" style={{ color: iconColor }} aria-hidden="true" />
-      </div>
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2"><div className="font-semibold text-white truncate">{device.name}</div><StatusPill online={device.online} /></div>
-        <div className="text-xs text-white/60 mt-1 truncate">{device.zone} · {device.kind}</div>
-        <div className="text-xs text-white/65 mt-1">Last reading: {device.lastSync ? timeAgoShort(device.lastSync) : "none yet"}</div>
-      </div>
-      <ChevronRight className="h-5 w-5 text-white/40 flex-shrink-0" aria-hidden="true" />
-    </button>
+    <div className="space-y-3">
+      {error && <ErrorBanner message={error} onRetry={reload} note={devices.length ? "Showing the last received device list." : null} />}
+      {!error && devices.length === 0 ? (
+        <EmptyState
+          icon={<Wifi className="h-5 w-5" />}
+          title="No monitor devices"
+          body="Registered sensor devices with Monitor operation type will appear here."
+          testid="monitor-devices-empty"
+        />
+      ) : devices.map((device) => (
+        <button
+          key={device.device_id}
+          type="button"
+          onClick={() => onOpenDevice(device.device_id, "MONITOR")}
+          className="surface surface-hover w-full p-4 text-left flex items-center gap-4"
+          data-testid={`monitor-device-${device.device_id}`}
+        >
+          <div className="h-10 w-10 rounded-xl flex items-center justify-center bg-[#39B54A]/15">
+            <Wifi className="h-4 w-4 text-[#39B54A]" aria-hidden="true" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold text-white truncate">{device.device_name}</div>
+            <div className="mt-1 text-xs text-white/60 truncate">{device.location || "Unassigned location"}</div>
+            <div className="mt-1 text-xs text-white/60">Monitor · {device.type}</div>
+          </div>
+          <ChevronRight className="h-5 w-5 text-white/40 flex-shrink-0" aria-hidden="true" />
+        </button>
+      ))}
+    </div>
   );
-});
+}
 
 const alarmStyles = (severity) => {
   const isCritical = severity === "MAX" || severity === "MIN";
@@ -109,10 +134,10 @@ const Field = ({ label, htmlFor, children, error }) => (
 );
 
 const AddDeviceSheet = ({ onClose, onSubmit, submitting, existingIds }) => {
-  const [form, setForm] = useState({ name: "", zone: "", kind: "Soil" });
+  const [form, setForm] = useState({ name: "", zone: "", kind: "Soil", operationType: "" });
   const zoneRef = useRef(null);
   const duplicate = form.name.trim() && existingIds.includes(deviceIdFromName(form.name));
-  const canSubmit = form.name.trim() && form.zone.trim() && !duplicate;
+  const canSubmit = form.name.trim() && form.zone.trim() && form.operationType && !duplicate;
   const submit = () => { if (canSubmit && !submitting) onSubmit(form); };
   return (
     <Sheet onClose={onClose} labelledBy="add-device-title" testid="add-device-sheet">
@@ -130,6 +155,20 @@ const AddDeviceSheet = ({ onClose, onSubmit, submitting, existingIds }) => {
         <Field label="Location / Zone" htmlFor="device-zone">
           <input id="device-zone" ref={zoneRef} enterKeyHint="done" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } }} className="input-clean w-full" placeholder="Sector · Row 3" value={form.zone} onChange={(e) => setForm({ ...form, zone: e.target.value })} data-testid="input-device-zone" />
         </Field>
+        <Field label="Device Operation Type" htmlFor="device-operation-type">
+          <select
+            id="device-operation-type"
+            className="input-clean w-full"
+            required
+            value={form.operationType}
+            onChange={(e) => setForm({ ...form, operationType: e.target.value })}
+            data-testid="select-device-operation-type"
+          >
+            <option value="" disabled>Select device operation type</option>
+            <option value="MONITOR">Monitor Device — sensors only</option>
+            <option value="CONTROL">Control Device — ON/OFF commands</option>
+          </select>
+        </Field>
         <Field label="Device type"><KindPicker value={form.kind} onChange={(kind) => setForm({ ...form, kind })} /></Field>
       </div>
       <button onClick={submit} disabled={!canSubmit || submitting} className="mt-8 w-full h-12 rounded-full bg-[#39B54A] hover:bg-[#43C755] disabled:bg-white/10 disabled:text-white/40 text-[#0B2214] font-semibold transition-colors" data-testid="btn-provision-device">{submitting ? "Adding..." : "Add Device"}</button>
@@ -137,11 +176,20 @@ const AddDeviceSheet = ({ onClose, onSubmit, submitting, existingIds }) => {
   );
 };
 
-export default function DevicesDashboard({ onOpenDevice, intent, pollResumeKey }) {
-  const [tab, setTab] = useState(() => intent?.tab || "list");
+export default function DevicesDashboard({ onOpenDevice, intent, section, onSectionChange, pollResumeKey }) {
+  const tab = section;
   const [addOpen, setAddOpen] = useState(() => Boolean(intent?.add));
   const [submitting, setSubmitting] = useState(false);
-  const { devices, alarms, loading, error, reloading, reload, dismissAlarm, restoreAlarm, addDevice: addToFleet } = useFleet({ pollResumeKey });
+  const { devices, alarms, loading, reloading, reload, dismissAlarm, restoreAlarm, addDevice: addToFleet } = useFleet({ pollResumeKey });
+  const touchStartX = useRef(null);
+
+  useEffect(() => {
+    if (intent?.add) setAddOpen(true);
+  }, [intent]);
+
+  const selectTab = useCallback((nextTab) => {
+    onSectionChange?.(nextTab);
+  }, [onSectionChange]);
 
   const addDevice = useCallback(async (payload) => {
     setSubmitting(true);
@@ -149,7 +197,7 @@ export default function DevicesDashboard({ onOpenDevice, intent, pollResumeKey }
       const newDevice = await createFrontendDevice(payload);
       addToFleet(newDevice);
       setAddOpen(false);
-      setTab("list");
+      selectTab(payload.operationType === "CONTROL" ? "controls" : "monitor");
       toast.success(`${newDevice.name} added`);
       reload();
     } catch (err) {
@@ -157,7 +205,7 @@ export default function DevicesDashboard({ onOpenDevice, intent, pollResumeKey }
     } finally {
       setSubmitting(false);
     }
-  }, [addToFleet, reload]);
+  }, [addToFleet, reload, selectTab]);
 
   const pullState = usePullToRefresh(reload, reloading && !loading);
   const deviceIdByName = Object.fromEntries(devices.map((d) => [d.name, d.id]));
@@ -167,26 +215,48 @@ export default function DevicesDashboard({ onOpenDevice, intent, pollResumeKey }
     toast.success("Alarm dismissed", { action: { label: "Undo", onClick: () => restoreAlarm(id) } });
   }, [dismissAlarm, restoreAlarm]);
 
+  const handleTouchStart = (event) => {
+    touchStartX.current = event.touches[0]?.clientX ?? null;
+  };
+  const handleTouchEnd = (event) => {
+    if (touchStartX.current === null) return;
+    const delta = event.changedTouches[0].clientX - touchStartX.current;
+    touchStartX.current = null;
+    if (Math.abs(delta) < 60 || tab === "alarms") return;
+    selectTab(delta < 0 ? "controls" : "monitor");
+  };
+
   return (
     <div className="mx-auto max-w-md px-6 pt-2 pb-36">
       <PullIndicator {...pullState} />
       <div className="flex items-center justify-between gap-3 mt-2">
         <div className="min-w-0">
-          <div className="text-white font-display text-xl font-bold">Devices</div>
-          <div className="text-xs text-white/60 mt-0.5">Manage hardware & alarms</div>
+          <div className="text-white font-display text-xl font-bold">{tab === "alarms" ? "Active Alarms" : "My Devices"}</div>
+          <div className="text-xs text-white/60 mt-0.5">Monitor sensors and control connected devices</div>
         </div>
-        <button onClick={() => setAddOpen(true)} className="h-11 rounded-full bg-[#39B54A] hover:bg-[#43C755] text-[#0B2214] font-semibold text-sm px-4 flex items-center gap-1.5 transition-colors flex-shrink-0" data-testid="btn-add-device"><Plus className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" /> Add Device</button>
+        <div className="flex items-center gap-2">
+          <button onClick={() => selectTab(tab === "alarms" ? "monitor" : "alarms")} className="min-h-11 px-2 text-xs font-semibold text-[#39B54A]" data-testid="btn-open-alarms">
+            {tab === "alarms" ? "Devices" : `Alarms ${alarms.length}`}
+          </button>
+          <button onClick={() => setAddOpen(true)} className="h-11 rounded-full bg-[#39B54A] hover:bg-[#43C755] text-[#0B2214] font-semibold text-sm px-4 flex items-center gap-1.5 transition-colors flex-shrink-0" data-testid="btn-add-device"><Plus className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" /> Add</button>
+        </div>
       </div>
-      {error && <ErrorBanner message={error} onRetry={reload} retrying={reloading} note={devices.length ? "Showing the last saved data." : null} />}
-      <div className="mt-6 flex gap-6 border-b border-white/10" role="tablist">
-        <TabButton active={tab === "list"} onClick={() => setTab("list")} testid="tab-list">Device List <CountBadge n={devices.length} active={tab === "list"} /></TabButton>
-        <TabButton active={tab === "alarms"} onClick={() => setTab("alarms")} testid="tab-alarms">Active Alarms <CountBadge n={alarms.length} active={tab === "alarms"} tone="alarm" /></TabButton>
-      </div>
-      <div className="mt-5 space-y-3" data-testid={tab === "list" ? "device-list" : "alarms-list"}>
-        {tab === "list" ? (
-          loading ? <SkeletonCards /> : devices.length === 0 ? (
-            !error && <EmptyState icon={<Plus className="h-5 w-5" />} title="No devices yet" body="Add your first sensor unit to start monitoring." actionLabel="Add a device" onAction={() => setAddOpen(true)} testid="devices-empty" />
-          ) : devices.map((device) => <DeviceListItem key={device.id} device={device} onOpen={onOpenDevice} />)
+      {tab !== "alarms" && (
+        <div className="mt-6 flex border-b border-white/10" role="tablist" aria-label="Device operation types">
+          <TabButton active={tab === "monitor"} onClick={() => selectTab("monitor")} testid="tab-monitor">Monitor Devices</TabButton>
+          <TabButton active={tab === "controls"} onClick={() => selectTab("controls")} testid="tab-controls"><SlidersHorizontal className="h-4 w-4" /> Control Devices</TabButton>
+        </div>
+      )}
+      <div
+        className="mt-5 space-y-3 touch-pan-y"
+        data-testid={tab === "monitor" ? "monitor-devices-list" : tab === "controls" ? "control-devices-list" : "alarms-list"}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+      >
+        {tab === "controls" ? (
+          <ControlDevicesPanel pollResumeKey={pollResumeKey} selectedDeviceId={intent?.deviceId} />
+        ) : tab === "monitor" ? (
+          <MonitorDevicesPanel onOpenDevice={onOpenDevice} pollResumeKey={pollResumeKey} />
         ) : alarms.length === 0 ? (
           <EmptyState icon={<CheckCircle2 className="h-5 w-5" />} title="All systems normal" body="No active environmental warnings." testid="alarms-empty" />
         ) : (

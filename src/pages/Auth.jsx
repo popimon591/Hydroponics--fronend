@@ -151,18 +151,6 @@ export default function Auth({ onAuthed }) {
     sendInProgress.current = true;
     setSending(true);
     try {
-      try {
-        await measureAuthOperation("backend account preflight", () => (
-          showRegister
-            ? authApi.sendRegisterOtp(name.trim(), fullPhone)
-            : authApi.sendLoginOtp(fullPhone)
-        ));
-      } catch (backendError) {
-        // Backend messages are already user-friendly; Firebase ones are not.
-        backendError.isBackendError = true;
-        throw backendError;
-      }
-
       let resolveCodeSent;
       let rejectCodeSent;
       const codeSent = new Promise((resolve, reject) => {
@@ -183,36 +171,60 @@ export default function Auth({ onAuthed }) {
         );
 
         let timeoutId;
-        let receivedVerificationId;
-        try {
-          const timeout = new Promise((_, reject) => {
-            timeoutId = setTimeout(
-              () => reject(new Error("Timed out waiting for the verification code.")),
-              60000
-            );
-          });
-          const verificationRequest = FirebaseAuthentication.signInWithPhoneNumber({
+        const timeout = new Promise((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error("Timed out waiting for the verification code.")),
+            30000
+          );
+        });
+
+        const backendTask = measureAuthOperation("backend OTP preflight", () => (
+          showRegister
+            ? authApi.sendRegisterOtp(name.trim(), fullPhone)
+            : authApi.sendLoginOtp(fullPhone)
+        )).catch((backendError) => {
+          backendError.isBackendError = true;
+          throw backendError;
+        });
+
+        const firebaseTask = measureAuthOperation(
+          "Firebase OTP request through phoneCodeSent",
+          () => FirebaseAuthentication.signInWithPhoneNumber({
             phoneNumber: fullPhone,
             timeout: 0,
-          }).then(() => codeSent);
-          receivedVerificationId = await measureAuthOperation(
-            "Firebase OTP request",
-            () => Promise.race([verificationRequest, timeout])
+          }).then(() => codeSent)
+        );
+
+        let receivedVerificationId;
+        try {
+          const [, verificationIdResult] = await measureAuthOperation(
+            "parallel backend & Firebase OTP request",
+            () => Promise.race([
+              Promise.all([backendTask, firebaseTask]),
+              timeout,
+            ])
           );
+          receivedVerificationId = verificationIdResult;
         } finally {
           clearTimeout(timeoutId);
         }
+
         setVerificationId(receivedVerificationId);
         setOtpSent(true);
         setOtp("");
         setResendIn(RESEND_SECONDS);
-        toast.success(`Verification code sent to ${fullPhone}`);
+        toast.success(`Verification code sent successfully to ${fullPhone}`, {
+          duration: 3500,
+          style: {
+            background: "#0D1A12",
+            border: "1px solid rgba(57,181,74,0.3)",
+            color: "#E8F5EA",
+          },
+        });
       } finally {
         await Promise.all(listeners.map((listener) => listener.remove()));
       }
     } catch (error) {
-      // Firebase "app not authorized" failures usually mean the signing key's
-      // SHA-1 is missing in the Firebase console.
       console.error("Phone OTP request failed:", error);
       toast.error(error.isBackendError ? error.message : "We couldn't send the code. Check the number and try again.", { duration: 6000 });
     } finally {
@@ -366,16 +378,25 @@ export default function Auth({ onAuthed }) {
             </button>
           </div>
 
-          {otpSent && (
-            <div className="flex items-center justify-between gap-3 text-sm text-white/70" data-testid="otp-sent-info">
-              <span className="min-w-0 truncate">Code sent to <span className="text-white font-medium">{fullPhone}</span></span>
-              <button onClick={changeNumber} disabled={busy} className="min-h-[44px] px-2 -mr-2 text-[#39B54A] font-semibold flex-shrink-0 disabled:opacity-50" data-testid="btn-change-number">Change number</button>
+          <div>
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="otp" className="block text-xs uppercase tracking-[0.2em] text-white/60">Verification Code</label>
+              {otpSent && (
+                <button
+                  type="button"
+                  onClick={changeNumber}
+                  disabled={busy}
+                  className="text-[#39B54A] hover:text-[#43C755] font-semibold text-xs flex-shrink-0 underline underline-offset-2 disabled:opacity-50"
+                  data-testid="btn-change-number"
+                >
+                  Change number
+                </button>
+              )}
             </div>
-          )}
-
-          <Field label="Verification Code" htmlFor="otp">
-            <OtpDots value={otp} onChange={setOtp} disabled={busy || !otpSent} inputRef={otpInputRef} />
-          </Field>
+            <div className="mt-1">
+              <OtpDots value={otp} onChange={setOtp} disabled={busy || !otpSent} inputRef={otpInputRef} />
+            </div>
+          </div>
         </div>
 
         <button onClick={submit} disabled={!canSubmit} className="mt-6 sm:mt-8 w-full h-11 sm:h-12 rounded-full bg-[#39B54A] hover:bg-[#43C755] text-[#0B2214] font-semibold text-base transition-colors disabled:opacity-50" data-testid="btn-submit-auth">

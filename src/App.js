@@ -23,7 +23,8 @@ export default function App() {
   const [tab, setTab] = useState("home");
   const [view, setView] = useState("index");
   const [activeDevice, setActiveDevice] = useState(null);
-  // What the Devices tab should open on: { tab: "list" | "alarms", add: bool }
+  const [deviceSection, setDeviceSection] = useState("monitor");
+  // What My Devices should open on: { tab: "monitor" | "controls" | "alarms", add: bool }
   const [devicesIntent, setDevicesIntent] = useState(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
@@ -104,16 +105,40 @@ export default function App() {
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
   }, [onLogout]);
 
-  const openDevice = (id) => {
+  const openDevice = (id, operationType = "MONITOR") => {
+    if (operationType === "CONTROL") {
+      setDevicesIntent({ deviceId: id });
+      setDeviceSection("controls");
+      setTab("device");
+      setView("index");
+      return;
+    }
     setActiveDevice(id);
     setView("readings");
   };
 
   const changeTab = (nextTab, intent = null) => {
     setDevicesIntent(intent);
+    if (nextTab === "device") {
+      setDeviceSection(intent?.tab === "list" ? "monitor" : intent?.tab || "monitor");
+    }
     setTab(nextTab);
     setView("index");
   };
+
+  const changeBottomTab = (nextTab) => {
+    if (nextTab === "alarms") {
+      changeTab("device", { tab: "alarms" });
+      return;
+    }
+    changeTab(nextTab, nextTab === "device" ? { tab: "monitor" } : null);
+  };
+
+  const activeBottomTab = view === "readings"
+    ? "device"
+    : tab === "device" && deviceSection === "alarms"
+      ? "alarms"
+      : tab;
 
   // Android back: Readings → list, Devices tab → Home, Home → minimize.
   useBackHandler(() => {
@@ -133,6 +158,7 @@ export default function App() {
     <div className={phase === "auth" ? "App h-[100dvh] min-h-0 overflow-hidden" : "App min-h-screen"}>
       <Toaster
         position="top-center"
+        offset={{ top: "calc(env(safe-area-inset-top, 0px) + 12px)" }}
         theme="dark"
         toastOptions={{
           style: {
@@ -158,7 +184,8 @@ export default function App() {
           ) : tab === "home" ? (
             <Home
               onOpenDevice={openDevice}
-              onAddDevice={() => changeTab("device", { tab: "list", add: true })}
+              onOpenDevices={() => changeTab("device", { tab: "monitor" })}
+              onAddDevice={() => changeTab("device", { tab: "monitor", add: true })}
               onOpenAlarms={() => changeTab("device", { tab: "alarms" })}
               pollResumeKey={pollResumeKey}
             />
@@ -166,10 +193,12 @@ export default function App() {
             <DevicesDashboard
               onOpenDevice={openDevice}
               intent={devicesIntent}
+              section={deviceSection}
+              onSectionChange={setDeviceSection}
               pollResumeKey={pollResumeKey}
             />
           )}
-          <BottomNav active={tab} onChange={(next) => changeTab(next)} />
+          <BottomNav active={activeBottomTab} onChange={changeBottomTab} />
           <AnimatePresence>
             {profileOpen && !confirmLogout && (
               <ProfileSheet

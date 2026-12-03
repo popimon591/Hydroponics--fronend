@@ -1,7 +1,11 @@
 {
   "appId": "com.groxvel.agriculture",
-  "appName": "Groxvel",
+  "appName": "LeafCode",
   "webDir": "build",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
   "android": {
     "allowMixedContent": true,
     "backgroundColor": "#080F0B"

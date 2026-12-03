@@ -123,8 +123,25 @@ export const timeAgoShort = (ts) => {
   return `${Math.floor(h / 24)}d ago`;
 };
 
-const rawBaseUrl = (process.env.REACT_APP_BACKEND_URL || "http://localhost:8000").replace(/\/$/, "");
-const apiBaseUrl = rawBaseUrl.endsWith("/api/v1") ? rawBaseUrl : `${rawBaseUrl}/api/v1`;
+const isProductionBuild = process.env.NODE_ENV === "production";
+const localFallbackUrls = isProductionBuild
+  ? []
+  : ["http://10.0.2.2:8000", "http://localhost:8000"];
+const configuredUrl = process.env.REACT_APP_BACKEND_URL
+  || (isProductionBuild ? "" : "http://localhost:8000");
+if (!configuredUrl) {
+  throw new Error("Set REACT_APP_BACKEND_URL to the deployed Hydro API before building for production.");
+}
+
+const candidateUrls = Array.from(new Set([configuredUrl, ...localFallbackUrls])).map((url) => {
+  const clean = url.replace(/\/$/, "");
+  return clean.endsWith("/api/v1") ? clean : `${clean}/api/v1`;
+});
+
+let currentUrlIndex = 0;
+
+export const getApiBaseUrl = () => candidateUrls[currentUrlIndex] || candidateUrls[0];
+
 const LIVE_CACHE_TTL = 15000;
 
 const liveCache = new Map();
@@ -134,12 +151,13 @@ let refreshPromise = null;
 export const SESSION_EXPIRED_EVENT = "groxvel:session-expired";
 
 export const apiClient = axios.create({
-  baseURL: apiBaseUrl,
+  baseURL: getApiBaseUrl(),
   timeout: 10000,
   headers: { "Content-Type": "application/json" },
 });
 
 apiClient.interceptors.request.use((config) => {
+  config.baseURL = getApiBaseUrl();
   if (config.skipAuth) {
     if (config.headers) {
       delete config.headers.Authorization;
@@ -159,7 +177,7 @@ apiClient.interceptors.request.use((config) => {
 const refreshAccessToken = async () => {
   const refresh = getRefreshToken();
   if (!refresh) throw new Error("No refresh token available.");
-  const response = await axios.post(`${apiBaseUrl}/user/token/refresh`, { refresh }, { timeout: 10000 });
+  const response = await axios.post(`${getApiBaseUrl()}/user/token/refresh`, { refresh }, { timeout: 10000 });
   saveTokens(response.data);
   return response.data.access;
 };
@@ -167,8 +185,21 @@ const refreshAccessToken = async () => {
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
-    const status = error?.response?.status;
     const originalRequest = error?.config || {};
+    const isNetworkError = !error?.response || error?.code === "ERR_NETWORK" || error?.message === "Network Error";
+
+    // Auto-fallback backend discovery on Network Error
+    if (isNetworkError && !originalRequest._hostRetried && candidateUrls.length > 1) {
+      originalRequest._hostRetried = true;
+      currentUrlIndex = (currentUrlIndex + 1) % candidateUrls.length;
+      const nextBaseUrl = getApiBaseUrl();
+      apiClient.defaults.baseURL = nextBaseUrl;
+      originalRequest.baseURL = nextBaseUrl;
+      console.warn(`[Groxvel API] Retrying request on alternate server host: ${nextBaseUrl}`);
+      return apiClient(originalRequest);
+    }
+
+    const status = error?.response?.status;
     const isRefreshRequest = String(originalRequest?.url || "").includes("/user/token/refresh");
     if (status !== 401 || originalRequest._retry || isRefreshRequest || originalRequest.skipAuth) {
       return Promise.reject(error);
@@ -203,9 +234,17 @@ const extractMessage = (error, fallback) => {
   }
   if (data?.error) return data.error;
   if (!error?.response) {
-    return "Cannot reach Groxvel. Check your internet connection and try again.";
+    return "Cannot reach LeafCode. Check your internet connection and try again.";
   }
   return fallback || error.message || "Something went wrong.";
+};
+
+const createIdempotencyKey = () => {
+  if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (char) => {
+    const random = Math.floor(Math.random() * 16);
+    return (char === "x" ? random : (random & 0x3) | 0x8).toString(16);
+  });
 };
 
 const normalizeReadingPayload = (payload) => {
@@ -233,6 +272,7 @@ export const normalizeFrontendDevice = (device, live) => {
     name: device.device_name,
     zone: device.location || "Unassigned Zone",
     kind: meta.kind || "Mixed",
+    operationType: device.operation_type || "MONITOR",
     online,
     lastSync: updatedAt ? Date.parse(updatedAt) : null,
   };
@@ -307,6 +347,10 @@ export const sensorApi = {
     const response = await apiClient.get("sensor/devices/");
     return response.data;
   },
+  async listMonitorDevices() {
+    const response = await apiClient.get("sensor/monitordevices/list/");
+    return response.data?.data || [];
+  },
   async createDevice(payload) {
     const response = await apiClient.post("sensor/devices/", payload);
     return response.data;
@@ -332,6 +376,28 @@ export const sensorApi = {
   },
   async getDailySummary(deviceId) {
     const response = await apiClient.get(`sensor/daily-summary/${deviceId}/`);
+    return response.data;
+  },
+  async listControlDevices() {
+    const response = await apiClient.get("sensor/controldevices/list/");
+    return response.data?.data || [];
+  },
+  async getControlDevice(deviceId) {
+    const response = await apiClient.get(`sensor/controldevices/${encodeURIComponent(deviceId)}/`);
+    return response.data?.data?.device;
+  },
+  async getControlComponentStatus(deviceId) {
+    const response = await apiClient.get(
+      `sensor/controldevices/${encodeURIComponent(deviceId)}/components/`
+    );
+    return response.data?.data || [];
+  },
+  async sendDeviceControl(deviceId, componentName, state) {
+    const response = await apiClient.post(
+      `sensor/controldevices/${encodeURIComponent(deviceId)}/control/`,
+      { component_name: componentName, state },
+      { headers: { "Idempotency-Key": createIdempotencyKey() } }
+    );
     return response.data;
   },
 };
@@ -380,7 +446,7 @@ const loadFleetState = async () => {
 export const deviceIdFromName = (name) =>
   `${name}`.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-export const createFrontendDevice = async ({ name, zone, kind }) => {
+export const createFrontendDevice = async ({ name, zone, kind, operationType }) => {
   const deviceId = deviceIdFromName(name) || `device-${Date.now()}`;
   let response;
   try {
@@ -388,6 +454,7 @@ export const createFrontendDevice = async ({ name, zone, kind }) => {
       device_id: deviceId,
       device_name: name.trim(),
       location: zone.trim(),
+      operation_type: operationType,
     });
   } catch (error) {
     throw new Error(extractMessage(error, "Failed to add device."));

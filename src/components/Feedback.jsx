@@ -124,7 +124,7 @@ export const ProfileSheet = ({ operator, onLogout, onClose }) => {
           {operator?.phone_number && <div className="text-sm text-white/65 mt-0.5">{operator.phone_number}</div>}
         </div>
       </div>
-      {version && <div className="mt-5 text-xs text-white/60">Groxvel app version {version}</div>}
+      {version && <div className="mt-5 text-xs text-white/60">LeafCode app version {version}</div>}
       <button onClick={onLogout} className="mt-6 w-full h-12 rounded-full bg-white/[0.06] border border-white/10 text-[#E36361] font-semibold flex items-center justify-center gap-2" data-testid="btn-logout">
         <LogOut className="h-4 w-4" aria-hidden="true" /> Log out
       </button>

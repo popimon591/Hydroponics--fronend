@@ -12,7 +12,7 @@ const SpotlightBanner = memo(function SpotlightBanner() {
       <div className="relative h-36" style={{ background: "radial-gradient(260px 180px at 85% 60%, rgba(57,181,74,0.28), transparent 70%), linear-gradient(135deg, #0F2417 0%, #0A160F 100%)" }}>
         <Sprout className="absolute -right-4 -bottom-6 h-40 w-40 text-[#39B54A]/20" strokeWidth={1.2} aria-hidden="true" />
         <div className="relative h-full flex flex-col justify-center p-5">
-          <div className="text-xs uppercase tracking-[0.24em] text-emerald-300">Groxvel Tech</div>
+          <div className="text-xs uppercase tracking-[0.24em] text-emerald-300">LeafCode Tech</div>
           <div className="mt-1 font-display text-xl font-bold text-white leading-tight max-w-[70%]">Smarter farming with regenerative sensing</div>
         </div>
       </div>
@@ -90,7 +90,7 @@ const DeviceCard = memo(function DeviceCard({ device, readings, onOpen }) {
   );
 });
 
-export default function Home({ onOpenDevice, onAddDevice, onOpenAlarms, pollResumeKey }) {
+export default function Home({ onOpenDevice, onAddDevice, onOpenAlarms, onOpenDevices, pollResumeKey }) {
   const { devices, readings, alarms, loading, error, reloading, reload } = useFleet({ pollResumeKey });
   const onlineCount = devices.filter((device) => device.online).length;
   const offlineCount = devices.length - onlineCount;
@@ -118,7 +118,10 @@ export default function Home({ onOpenDevice, onAddDevice, onOpenAlarms, pollResu
           <div className="text-white font-display text-lg font-bold">{filter === "online" ? "Online devices" : filter === "offline" ? "Offline devices" : "Your Devices"}</div>
           <div className="text-xs text-white/65 mt-0.5">{filter ? `${shown.length} of ${devices.length} devices` : "Tap a device to view live readings"}</div>
         </div>
-        {filter && <button onClick={() => setFilter(null)} className="min-h-[44px] px-2 -mr-2 text-sm text-[#39B54A] font-semibold flex-shrink-0" data-testid="btn-clear-filter">Show all</button>}
+        <div className="flex items-center gap-2 flex-shrink-0">
+          {filter && <button onClick={() => setFilter(null)} className="min-h-[44px] px-2 text-sm text-[#39B54A] font-semibold" data-testid="btn-clear-filter">Show all</button>}
+          <button onClick={onOpenDevices} className="min-h-[44px] px-2 -mr-2 text-sm text-[#39B54A] font-semibold" data-testid="btn-more-devices">More Devices</button>
+        </div>
       </div>
       <div className="mt-4 space-y-3" data-testid="devices-list">
         {loading ? (

@@ -1,9 +1,10 @@
-import { Home, Cpu } from "lucide-react";
+import { Home, Cpu, Bell } from "lucide-react";
 
 export default function BottomNav({ active, onChange }) {
   const items = [
     { key: "home",   icon: Home, label: "Home" },
     { key: "device", icon: Cpu,  label: "Devices" },
+    { key: "alarms", icon: Bell, label: "Alarms" },
   ];
 
   return (
